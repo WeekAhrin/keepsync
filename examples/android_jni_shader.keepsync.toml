@@ -1,0 +1,58 @@
+# Example KeepSync configuration for an Android NDK + GPU shader project.
+# Run:
+#   keepsync sync --config examples/android_jni_shader.keepsync.toml build/libapp.so
+#   keepsync check --config examples/android_jni_shader.keepsync.toml \
+#     --dex app/build/intermediates/dex/release/minifyReleaseWithR8/classes.dex \
+#     build/libapp.so
+
+[project]
+name = "example-android-app"
+version = "1.0.0"
+
+[scan]
+schemas = ["ksyn1"]
+threads = 0
+full_file_fallback = false
+
+# Optional: decode project-specific NUL-delimited marker records without changing KeepSync.
+[[scan.custom_schemas]]
+name = "custom-jni"
+prefix = "APP_JNI_KEEP\\0"
+default_domain = "jni"
+delimiter = "\\0"
+field_count = 3
+target_field = -1       # -1 falls back to [jni].class
+symbol_field = 2
+meta_fields = [0, 1]    # joined with '|' -> "<name>|<descriptor>"
+
+[jni]
+class = "com/example/app/MainActivity"
+r8_out = "build/keepsync/keepsync-jni.pro"
+verify_dex = "app/build/intermediates/dex/release/minifyReleaseWithR8/classes.dex"
+strict = false
+base_keep_rules = [
+  "-keep class com.example.app.MainActivity { *; }",
+]
+
+[shaders]
+define_prefix = "APP_SF_"
+strip_feature_prefixes = ["APP_SF_", "KEEPSYNC_SF_"]
+cmake_cache_force = true
+cmake_out = "build/keepsync/shader_features.cmake"
+header_out = "build/keepsync/shader_features.h"
+spec_out = "build/keepsync/shader_spec.json"
+profiles = ["spirv15-12"]
+cache_dir = "build/keepsync/shader_cache"
+
+[shaders.aliases]
+main = "fs_main"
+
+[shaders.features]
+fs_main = ["SHADOW", "GRADIENT", "ANIM_BANDS"]
+
+[budgets]
+max_file_bytes = "40MiB"
+max_text = "6MiB"
+max_rodata = "4MiB"
+max_dex_bytes = "16MiB"
+forbidden_symbols = []

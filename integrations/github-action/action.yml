@@ -1,0 +1,191 @@
+name: KeepSync Binary Audit
+description: Run KeepSync budget checks, binary diffs (Markdown PR summary), and self-contained HTML treemap reports.
+author: KeepSync Contributors
+
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  binaries:
+    description: Space-separated list of binary paths to inspect (e.g. libapp.so, app.dll, app.wasm).
+    required: true
+  config:
+    description: Path to keepsync.toml configuration file.
+    required: false
+    default: keepsync.toml
+  dex:
+    description: Optional path to classes.dex for JNI bidirectional verification.
+    required: false
+    default: ""
+  mapping:
+    description: Optional path to ProGuard/R8 mapping.txt for Release DEX verification.
+    required: false
+    default: ""
+  baseline:
+    description: Optional baseline binary path to diff against (generates Markdown diff).
+    required: false
+    default: ""
+  baseline-dex:
+    description: Optional baseline classes.dex path to include in diff.
+    required: false
+    default: ""
+  html-report:
+    description: Output path for the self-contained HTML treemap report.
+    required: false
+    default: keepsync-report.html
+  json-report:
+    description: Optional output path for the JSON report.
+    required: false
+    default: keepsync-report.json
+  diff-markdown:
+    description: Output path for the Markdown diff summary when baseline is provided.
+    required: false
+    default: keepsync-diff.md
+  cli-path:
+    description: Optional explicit path to keepsync / keepsync.exe binary.
+    required: false
+    default: ""
+  upload-artifact:
+    description: Upload generated HTML/JSON/Markdown reports as a workflow artifact.
+    required: false
+    default: "true"
+  artifact-name:
+    description: Name of the uploaded GitHub Actions artifact.
+    required: false
+    default: keepsync-reports
+  strict:
+    description: Fail on verification warnings when verifying DEX.
+    required: false
+    default: "false"
+
+outputs:
+  html-report:
+    description: Path to the generated HTML treemap report.
+    value: ${{ steps.run.outputs.html-report }}
+  json-report:
+    description: Path to the generated JSON report.
+    value: ${{ steps.run.outputs.json-report }}
+  diff-markdown:
+    description: Path to the generated Markdown diff file (if baseline was set).
+    value: ${{ steps.run.outputs.diff-markdown }}
+
+runs:
+  using: composite
+  steps:
+    - name: Locate KeepSync CLI
+      id: locate
+      shell: bash
+      env:
+        INPUT_CLI_PATH: ${{ inputs.cli-path }}
+      run: |
+        set -euo pipefail
+        if [[ -n "${INPUT_CLI_PATH}" && -x "${INPUT_CLI_PATH}" ]]; then
+          echo "cli=${INPUT_CLI_PATH}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        for candidate in keepsync keepsync.exe \
+            "${GITHUB_ACTION_PATH}/../../build/release/keepsync" \
+            "${GITHUB_ACTION_PATH}/../../build/windows-msvc-release/Release/keepsync.exe" \
+            "${GITHUB_ACTION_PATH}/../../build/macos-release/keepsync"; do
+          if command -v "${candidate}" >/dev/null 2>&1; then
+            echo "cli=$(command -v "${candidate}")" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -f "${candidate}" ]]; then
+            echo "cli=${candidate}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        done
+        echo "::error::keepsync CLI not found. Pass cli-path or install keepsync onto PATH."
+        exit 2
+
+    - name: Run KeepSync check, diff, and report
+      id: run
+      shell: bash
+      env:
+        CLI: ${{ steps.locate.outputs.cli }}
+        BINARIES: ${{ inputs.binaries }}
+        CONFIG: ${{ inputs.config }}
+        DEX: ${{ inputs.dex }}
+        MAPPING: ${{ inputs.mapping }}
+        BASELINE: ${{ inputs.baseline }}
+        BASELINE_DEX: ${{ inputs.baseline-dex }}
+        HTML_OUT: ${{ inputs.html-report }}
+        JSON_OUT: ${{ inputs.json-report }}
+        DIFF_OUT: ${{ inputs.diff-markdown }}
+        STRICT: ${{ inputs.strict }}
+      run: |
+        set -euo pipefail
+        read -r -a BIN_ARR <<< "${BINARIES}"
+        if [[ ${#BIN_ARR[@]} -eq 0 ]]; then
+          echo "::error::inputs.binaries must specify at least one file"
+          exit 2
+        fi
+
+        CHECK_STATUS=0
+        if [[ -f "${CONFIG}" ]]; then
+          CHECK_ARGS=(check "${BIN_ARR[@]}" --config "${CONFIG}")
+          if [[ -n "${DEX}" ]]; then
+            CHECK_ARGS+=(--dex "${DEX}")
+          fi
+          "${CLI}" "${CHECK_ARGS[@]}" || CHECK_STATUS=$?
+        else
+          echo "::warning::Config '${CONFIG}' not found; skipping budget check."
+        fi
+
+        if [[ -n "${DEX}" ]]; then
+          VERIFY_ARGS=(verify "${BIN_ARR[@]}" --dex "${DEX}")
+          if [[ -n "${MAPPING}" ]]; then
+            VERIFY_ARGS+=(--mapping "${MAPPING}")
+          fi
+          if [[ "${STRICT}" == "true" ]]; then
+            VERIFY_ARGS+=(--strict)
+          fi
+          "${CLI}" "${VERIFY_ARGS[@]}" || CHECK_STATUS=$?
+        fi
+
+        REPORT_ARGS=(report "${BIN_ARR[@]}" --html "${HTML_OUT}")
+        if [[ -n "${JSON_OUT}" ]]; then
+          REPORT_ARGS+=(--json "${JSON_OUT}")
+        fi
+        if [[ -n "${DEX}" ]]; then
+          REPORT_ARGS+=(--dex "${DEX}")
+        fi
+        if [[ -f "${CONFIG}" ]]; then
+          REPORT_ARGS+=(--config "${CONFIG}")
+        fi
+        "${CLI}" "${REPORT_ARGS[@]}"
+
+        echo "html-report=${HTML_OUT}" >> "$GITHUB_OUTPUT"
+        echo "json-report=${JSON_OUT}" >> "$GITHUB_OUTPUT"
+
+        if [[ -n "${BASELINE}" && -f "${BASELINE}" ]]; then
+          DIFF_ARGS=(diff "${BASELINE}" "${BIN_ARR[0]}" --markdown)
+          if [[ -n "${BASELINE_DEX}" ]]; then
+            DIFF_ARGS+=(--old-dex "${BASELINE_DEX}")
+          fi
+          if [[ -n "${DEX}" ]]; then
+            DIFF_ARGS+=(--new-dex "${DEX}")
+          fi
+          "${CLI}" "${DIFF_ARGS[@]}" > "${DIFF_OUT}"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            cat "${DIFF_OUT}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          echo "diff-markdown=${DIFF_OUT}" >> "$GITHUB_OUTPUT"
+        else
+          echo "diff-markdown=" >> "$GITHUB_OUTPUT"
+        fi
+
+        exit "${CHECK_STATUS}"
+
+    - name: Upload KeepSync report artifact
+      if: always() && inputs.upload-artifact == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        if-no-files-found: warn
+        path: |
+          ${{ inputs.html-report }}
+          ${{ inputs.json-report }}
+          ${{ inputs.diff-markdown }}

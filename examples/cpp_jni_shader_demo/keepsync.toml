@@ -1,0 +1,33 @@
+[project]
+name = "keepsync-cpp-jni-shader-demo"
+version = "0.1.0"
+
+[scan]
+schemas = ["ksyn1"]
+threads = 0
+
+[jni]
+class = "dev/example/DemoActivity"
+r8_out = "generated/keepsync-jni.pro"
+strict = false
+
+[shaders]
+cmake_out = "generated/keepsync_shader_features.cmake"
+header_out = "generated/keepsync_shader_features.h"
+spec_out = "generated/keepsync_shader_spec.json"
+
+[wasm]
+rsp_out = "generated/keepsync_wasm_exports.rsp"
+manifest_out = "generated/keepsync_wasm_manifest.json"
+
+[assets]
+manifest_out = "generated/keepsync_assets.json"
+
+[budgets]
+max_file_bytes = "2MiB"
+required_markers = [
+  "jni:dev/example/DemoActivity:nativeInit",
+  "shader:fs_sdf_shapes:ANIM_BANDS",
+  "asset:icons:star",
+  "wasm::demo_tick",
+]

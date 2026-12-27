@@ -1,0 +1,12 @@
+[package]
+name = "keepsync"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Zero-dependency KeepSync KSYN1 marker macros (linker-GC-safe)"
+
+[features]
+default = []
+custom-section = []
+
+[dependencies]

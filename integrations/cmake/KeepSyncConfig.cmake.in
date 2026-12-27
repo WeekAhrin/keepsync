@@ -1,0 +1,39 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+set(KEEPSYNC_VERSION "@PROJECT_VERSION@")
+set_and_check(KEEPSYNC_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/KeepSyncTargets.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/KeepSyncTargets.cmake")
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/KeepSync.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/KeepSync.cmake")
+endif()
+
+# Locate CLI executable (keepsync on POSIX, keepsync.exe on Windows).
+if(NOT DEFINED KEEPSYNC_CLI)
+  find_program(KEEPSYNC_CLI
+    NAMES keepsync keepsync.exe
+    HINTS
+      "@PACKAGE_CMAKE_INSTALL_BINDIR@"
+      "${CMAKE_CURRENT_LIST_DIR}/../../../bin"
+  )
+endif()
+
+# Expose imported executable target when only the CLI is installed.
+if(KEEPSYNC_CLI AND NOT TARGET keepsync::keepsync)
+  add_executable(keepsync::keepsync IMPORTED GLOBAL)
+  set_target_properties(keepsync::keepsync PROPERTIES
+    IMPORTED_LOCATION "${KEEPSYNC_CLI}"
+  )
+endif()
+
+# Expose header-only C/C++ SDK include directory if bundled.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../../include/keepsync.hpp")
+  set(KEEPSYNC_SDK_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../include")
+endif()
+
+check_required_components(KeepSync)
