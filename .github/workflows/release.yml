@@ -15,29 +15,29 @@ concurrency:
 
 jobs:
   build-release:
-    name: Build (${{ matrix.artifact }})
+    name: Build (keepsync-${{ matrix.plat }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             preset: release
-            artifact: keepsync-linux-x64
+            plat: linux-x64
             ext: ""
             archive: tar.gz
           - os: ubuntu-24.04-arm
             preset: release
-            artifact: keepsync-linux-arm64
+            plat: linux-arm64
             ext: ""
             archive: tar.gz
           - os: windows-latest
             preset: windows-msvc-release
-            artifact: keepsync-windows-x64
+            plat: windows-x64
             ext: ".exe"
             archive: zip
           - os: macos-latest
             preset: macos-release
-            artifact: keepsync-macos-arm64
+            plat: macos-arm64
             ext: ""
             archive: tar.gz
     runs-on: ${{ matrix.os }}
@@ -90,7 +90,7 @@ jobs:
         if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
-          ASSET="${{ matrix.artifact }}-${{ steps.ver.outputs.version }}.tar.gz"
+          ASSET="keepsync-${{ steps.ver.outputs.version }}-${{ matrix.plat }}.tar.gz"
           mkdir -p dist
           cp "build/${{ matrix.preset }}/keepsync${{ matrix.ext }}" dist/
           cp sdk/cpp/keepsync.hpp integrations/cmake/KeepSync.cmake LICENSE README.md dist/
@@ -101,7 +101,7 @@ jobs:
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
-          $asset = "${{ matrix.artifact }}-${{ steps.ver.outputs.version }}.zip"
+          $asset = "keepsync-${{ steps.ver.outputs.version }}-${{ matrix.plat }}.zip"
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "build/${{ matrix.preset }}/keepsync${{ matrix.ext }}" dist/
           Copy-Item sdk/cpp/keepsync.hpp, integrations/cmake/KeepSync.cmake, LICENSE, README.md dist/
@@ -112,7 +112,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: keepsync-${{ matrix.plat }}
           path: |
             *.tar.gz
             *.tar.gz.sha256

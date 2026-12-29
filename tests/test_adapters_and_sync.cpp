@@ -492,12 +492,14 @@ pathlib.Path(out).write_text(f'{stage}:{shader}:{src_dir}:{tag}:{data}', encodin
     // on POSIX or invoke python3 directly for preprocessor.
 #if defined(_WIN32)
     const auto fake_cc_bin = dir / "fake_cc.cmd";
-    ASSERT_TRUE(writeText(fake_cc_bin, "@\"" + py->string() + "\" \"" + fake_cc.string() + "\" %*\r\n"));
+    ASSERT_TRUE(
+        writeText(fake_cc_bin, "@\"" + py->string() + "\" \"" + fake_cc.string() + "\" %*\r\n"));
 #else
     const auto fake_cc_bin = dir / "fake_cc.sh";
-    ASSERT_TRUE(writeText(fake_cc_bin, "#!/bin/sh\nexec '" + py->string() + "' '" +
-                                           fake_cc.string() + "' \"$@\"\n"));
-    fs::permissions(fake_cc_bin, fs::perms::owner_exec | fs::perms::owner_read | fs::perms::owner_write);
+    ASSERT_TRUE(writeText(
+        fake_cc_bin, "#!/bin/sh\nexec '" + py->string() + "' '" + fake_cc.string() + "' \"$@\"\n"));
+    fs::permissions(fake_cc_bin,
+                    fs::perms::owner_exec | fs::perms::owner_read | fs::perms::owner_write);
 #endif
 
     keepsync::ShaderAdapterOptions adapter;
@@ -573,7 +575,10 @@ pathlib.Path(out).write_text(f'{stage}:{shader}:{src_dir}:{tag}:{data}', encodin
     EXPECT_TRUE(contains(readText(out_dir / "fs_demo.bin"), ":T2:RAW_SOURCE_V2"));
 
     // 5. Failing preprocessor reports Failed and removes temp file cleanly.
-    rebuild.preprocessor_cmd = {py->string(), "-c", "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text('partial'); sys.exit(3)", "{output}"};
+    rebuild.preprocessor_cmd = {
+        py->string(), "-c",
+        "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text('partial'); sys.exit(3)",
+        "{output}"};
     auto r5 = keepsync::pruneAndRebuildShaders(model, adapter, rebuild);
     ASSERT_TRUE(r5.has_value()) << r5.error().message;
     EXPECT_EQ(r5->failed, 1u);

@@ -879,9 +879,9 @@ namespace keepsync {
         static std::atomic<std::uint64_t> s_preproc_seq{0};
         const std::uint64_t seq = s_preproc_seq.fetch_add(1, std::memory_order_relaxed);
         const fs::path preproc_out =
-            rebuild.cache_dir / (shader.shader + "." + std::to_string(currentProcessId()) + "." +
-                                 std::to_string(seq) + ".preproc" +
-                                 entry.source.extension().string());
+            rebuild.cache_dir /
+            (shader.shader + "." + std::to_string(currentProcessId()) + "." + std::to_string(seq) +
+             ".preproc" + entry.source.extension().string());
         preproc_guard.path = preproc_out;
         std::error_code rm_ec;
         fs::remove(preproc_out, rm_ec);
@@ -898,10 +898,9 @@ namespace keepsync {
         if (!pre_run || pre_run->exit_code != 0 || !fs::is_regular_file(preproc_out, ec) ||
             fs::file_size(preproc_out, ec) == 0) {
           entry.status = ShaderBuildStatus::Failed;
-          entry.message =
-              pre_run ? ("preprocessor exit " + std::to_string(pre_run->exit_code) + ": " +
-                         pre_run->output)
-                      : ("preprocessor failed: " + pre_run.error().message);
+          entry.message = pre_run ? ("preprocessor exit " + std::to_string(pre_run->exit_code) +
+                                     ": " + pre_run->output)
+                                  : ("preprocessor failed: " + pre_run.error().message);
           ++report.failed;
           report.entries.push_back(std::move(entry));
           continue;
