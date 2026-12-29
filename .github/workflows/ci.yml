@@ -117,7 +117,7 @@ jobs:
 
   macos:
     name: macOS (Apple Clang Release)
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
@@ -139,7 +139,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        os: [ ubuntu-latest, windows-latest, macos-14 ]
     steps:
       - uses: actions/checkout@v4
 

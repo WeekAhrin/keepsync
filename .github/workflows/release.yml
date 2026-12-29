@@ -35,7 +35,7 @@ jobs:
             plat: windows-x64
             ext: ".exe"
             archive: zip
-          - os: macos-latest
+          - os: macos-14
             preset: macos-release
             plat: macos-arm64
             ext: ""
