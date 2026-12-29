@@ -21,7 +21,9 @@ jobs:
     name: Format (clang-format)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install clang-format
         run: |
@@ -54,7 +56,9 @@ jobs:
             cxx: clang++
             preset: asan-ubsan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install build tools
         run: |
@@ -94,10 +98,12 @@ jobs:
     name: Windows (MSVC Release)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup MSVC / Developer Command Prompt
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
       - name: Ensure Ninja is available
         shell: pwsh
@@ -116,22 +122,37 @@ jobs:
         run: ctest --test-dir build/windows-msvc-release --output-on-failure
 
   macos:
-    name: macOS (Apple Clang Release)
-    runs-on: macos-15
+    name: macOS (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Apple Silicon arm64
+            os: macos-15
+            preset: macos-arm64
+          - label: Intel x86_64
+            os: macos-15-intel
+            preset: macos-x64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install ninja
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install ninja
 
       - name: Configure
-        run: cmake --preset macos-release -DKEEPSYNC_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset ${{ matrix.preset }} -DKEEPSYNC_WARNINGS_AS_ERRORS=ON
 
       - name: Build
-        run: cmake --build --preset macos-release
+        run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
-        run: ctest --test-dir build/macos-release --output-on-failure
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
 
   rust-sdk:
     name: Rust SDK (${{ matrix.os }})
@@ -141,10 +162,12 @@ jobs:
       matrix:
         os: [ ubuntu-latest, windows-latest, macos-15 ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Check & test default features
         working-directory: sdk/rust

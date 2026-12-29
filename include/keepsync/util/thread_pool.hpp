@@ -38,7 +38,17 @@ namespace keepsync {
       std::exception_ptr first_error;
 
       {
-        std::vector<std::jthread> workers;
+        std::vector<std::thread> workers;
+        struct WorkerJoiner {
+          std::vector<std::thread>& threads;
+          ~WorkerJoiner() {
+            for (auto& w : threads) {
+              if (w.joinable()) {
+                w.join();
+              }
+            }
+          }
+        } joiner{workers};
         workers.reserve(num_threads - 1);
 
         auto worker_loop = [&]() {
@@ -63,7 +73,7 @@ namespace keepsync {
           workers.emplace_back(worker_loop);
         }
         worker_loop();
-      }  // jthreads join here before inspecting first_error.
+      }  // joiner joins all worker threads here before inspecting first_error.
 
       if (first_error) {
         std::rethrow_exception(std::exchange(first_error, {}));
