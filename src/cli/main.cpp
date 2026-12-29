@@ -38,9 +38,13 @@
 #include "keepsync/formats/dex_parser.hpp"
 #include "keepsync/io/mapped_file.hpp"
 
+#ifndef KEEPSYNC_VERSION
+#define KEEPSYNC_VERSION "0.2.0"
+#endif
+
 namespace {
 
-  constexpr std::string_view kVersion = "0.1.0";
+  constexpr std::string_view kVersion = KEEPSYNC_VERSION;
 
   constexpr int kExitOk = 0;
   constexpr int kExitCheckFail = 1;

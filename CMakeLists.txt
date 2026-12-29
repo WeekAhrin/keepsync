@@ -26,6 +26,9 @@ find_package(Threads REQUIRED)
 # Compiler warning & sanitizer helpers
 # ---------------------------------------------------------------------------
 add_library(keepsync_compile_options INTERFACE)
+target_compile_definitions(keepsync_compile_options INTERFACE
+  KEEPSYNC_VERSION="${PROJECT_VERSION}"
+)
 if(WIN32)
   target_compile_definitions(keepsync_compile_options INTERFACE
     NOMINMAX

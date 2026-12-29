@@ -81,7 +81,10 @@ namespace keepsync {
                                const BudgetReport* budgets) {
       json root;
       root["tool"] = "keepsync";
-      root["version"] = "0.1.0";
+#ifndef KEEPSYNC_VERSION
+#define KEEPSYNC_VERSION "0.2.0"
+#endif
+      root["version"] = KEEPSYNC_VERSION;
       root["schema_version"] = 1;
 
       // Scan metadata
