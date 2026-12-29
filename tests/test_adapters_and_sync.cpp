@@ -376,6 +376,212 @@ namespace {
     EXPECT_FALSE(keepsync::parseByteSize("not-a-size").has_value());
   }
 
+  TEST(Config, ParsesShaderBuildAndPreprocessorFields) {
+    constexpr std::string_view kToml = R"(
+[shaders]
+shader_dir = "shaders"
+cache_dir = ".cache/shaders"
+include_dirs = ["shaders/common", "third_party/inc"]
+varying_def = "shaders/varying.def.sc"
+output_dir = "build/shaders"
+extra_args = ["--O3", "--debug"]
+preprocessor = ["my-pp", "--stage", "{stage}", "--in", "{input}", "--out", "{output}"]
+)";
+    auto cfg = keepsync::parseConfigToml(kToml);
+    ASSERT_TRUE(cfg.has_value()) << cfg.error().message;
+    cfg->source_path = "/proj/keepsync.toml";
+
+    ASSERT_EQ(cfg->shaders.include_dirs.size(), 2u);
+    EXPECT_EQ(cfg->shaders.include_dirs[0], "shaders/common");
+    EXPECT_EQ(cfg->shaders.include_dirs[1], "third_party/inc");
+    EXPECT_EQ(cfg->resolve(cfg->shaders.include_dirs[0]), fs::path("/proj/shaders/common"));
+    EXPECT_EQ(cfg->shaders.varying_def, "shaders/varying.def.sc");
+    EXPECT_EQ(cfg->resolve(cfg->shaders.varying_def), fs::path("/proj/shaders/varying.def.sc"));
+    EXPECT_EQ(cfg->shaders.output_dir, "build/shaders");
+    EXPECT_EQ(cfg->resolve(cfg->shaders.output_dir), fs::path("/proj/build/shaders"));
+    ASSERT_EQ(cfg->shaders.extra_args.size(), 2u);
+    EXPECT_EQ(cfg->shaders.extra_args[0], "--O3");
+    EXPECT_EQ(cfg->shaders.extra_args[1], "--debug");
+    ASSERT_EQ(cfg->shaders.preprocessor.size(), 7u);
+    EXPECT_EQ(cfg->shaders.preprocessor[0], "my-pp");
+    EXPECT_EQ(cfg->shaders.preprocessor[2], "{stage}");
+    EXPECT_EQ(cfg->shaders.preprocessor[6], "{output}");
+
+    // Invalid types produce ConfigError.
+    auto bad = keepsync::parseConfigToml("[shaders]\npreprocessor = \"not-an-array\"\n");
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_EQ(bad.error().code, keepsync::ErrorCode::ConfigError);
+  }
+
+  TEST(GpuShaderAdapter, ForwardsIncludeDirsVaryingDefAndExtraArgs) {
+    keepsync::ShaderFeatureSet shader;
+    shader.shader = "fs_demo";
+    shader.live = true;
+    shader.active = {"BLOOM"};
+
+    keepsync::ShaderAdapterOptions adapter;
+    adapter.define_prefix = "APP_SF_";
+
+    keepsync::ShaderRebuildOptions bgfx;
+    bgfx.kind = keepsync::ShaderCompilerKind::BgfxShaderc;
+    bgfx.include_dirs = {"/inc/a", "/inc/b"};
+    bgfx.varying_def = "/shaders/varying.def.sc";
+    bgfx.profile = "spirv";
+    bgfx.extra_args = {"--O3"};
+
+    const auto bgfx_args = keepsync::buildShaderCompilerArgs(
+        "shaderc", "/shaders/fs_demo.sc", "/out/fs_demo.bin", shader, adapter, bgfx);
+    auto hasPair = [](const std::vector<std::string>& v, std::string_view a, std::string_view b) {
+      for (std::size_t i = 0; i + 1 < v.size(); ++i) {
+        if (v[i] == a && v[i + 1] == b) {
+          return true;
+        }
+      }
+      return false;
+    };
+    EXPECT_TRUE(hasPair(bgfx_args, "-i", "/inc/a"));
+    EXPECT_TRUE(hasPair(bgfx_args, "-i", "/inc/b"));
+    EXPECT_TRUE(hasPair(bgfx_args, "--varyingdef", "/shaders/varying.def.sc"));
+    EXPECT_EQ(bgfx_args.back(), "--O3");
+
+    keepsync::ShaderRebuildOptions glslc = bgfx;
+    glslc.kind = keepsync::ShaderCompilerKind::Glslc;
+    const auto glslc_args = keepsync::buildShaderCompilerArgs(
+        "glslc", "/shaders/fs_demo.frag", "/out/fs_demo.spv", shader, adapter, glslc);
+    EXPECT_TRUE(std::find(glslc_args.begin(), glslc_args.end(), "-I/inc/a") != glslc_args.end());
+    EXPECT_TRUE(std::find(glslc_args.begin(), glslc_args.end(), "-I/inc/b") != glslc_args.end());
+    EXPECT_EQ(glslc_args.back(), "--O3");
+  }
+
+  TEST(GpuShaderAdapter, RunsPreprocessorAndInvalidatesBlake3Cache) {
+    auto py = keepsync::findExecutable("python3");
+    if (!py) {
+      py = keepsync::findExecutable("python");
+    }
+    if (!py) {
+      GTEST_SKIP() << "python3/python not found on PATH";
+    }
+
+    TempDir dir;
+    const auto src_dir = dir / "shaders";
+    const auto out_dir = dir / "out";
+    const auto cache_dir = dir / "cache";
+    const auto src_file = src_dir / "fs_demo.sc";
+    ASSERT_TRUE(writeText(src_file, "RAW_SOURCE_V1"));
+
+    // Fake compiler: reads -f <input> and writes "COMPILED:" + input content to -o <output>.
+    const auto fake_cc = dir / "fake_cc.py";
+    ASSERT_TRUE(writeText(fake_cc, R"(import sys, pathlib
+args = sys.argv[1:]
+inp = args[args.index('-f') + 1]
+out = args[args.index('-o') + 1]
+data = pathlib.Path(inp).read_text(encoding='utf-8')
+assert inp != sys.argv[0]
+pathlib.Path(out).write_text('COMPILED:' + inp + '|' + data, encoding='utf-8')
+)"));
+
+    // Preprocessor script: embeds stage, shader, dir, tag, and input text into output.
+    const auto fake_pp = dir / "fake_pp.py";
+    ASSERT_TRUE(writeText(fake_pp, R"(import sys, pathlib
+inp, out, stage, shader, src_dir, tag = sys.argv[1:7]
+data = pathlib.Path(inp).read_text(encoding='utf-8')
+pathlib.Path(out).write_text(f'{stage}:{shader}:{src_dir}:{tag}:{data}', encoding='utf-8')
+)"));
+
+    // Wrapper executable via python3 isn't directly argv[0] for fake_cc, so use a tiny script
+    // on POSIX or invoke python3 directly for preprocessor.
+#if defined(_WIN32)
+    const auto fake_cc_bin = dir / "fake_cc.cmd";
+    ASSERT_TRUE(writeText(fake_cc_bin, "@\"" + py->string() + "\" \"" + fake_cc.string() + "\" %*\r\n"));
+#else
+    const auto fake_cc_bin = dir / "fake_cc.sh";
+    ASSERT_TRUE(writeText(fake_cc_bin, "#!/bin/sh\nexec '" + py->string() + "' '" +
+                                           fake_cc.string() + "' \"$@\"\n"));
+    fs::permissions(fake_cc_bin, fs::perms::owner_exec | fs::perms::owner_read | fs::perms::owner_write);
+#endif
+
+    keepsync::ShaderAdapterOptions adapter;
+    keepsync::MarkerRecord m = mk(keepsync::MarkerDomain::Shader, "fs_demo", "FOO");
+    const auto model = keepsync::buildShaderFeatureModel(std::span(&m, 1), adapter);
+
+    auto countPreprocTemps = [&]() {
+      std::size_t count = 0;
+      std::error_code ec;
+      if (!fs::is_directory(cache_dir, ec)) {
+        return count;
+      }
+      for (const auto& entry : fs::directory_iterator(cache_dir, ec)) {
+        if (contains(entry.path().filename().string(), ".preproc")) {
+          ++count;
+        }
+      }
+      return count;
+    };
+
+    keepsync::ShaderRebuildOptions rebuild;
+    rebuild.source_dir = src_dir;
+    rebuild.output_dir = out_dir;
+    rebuild.cache_dir = cache_dir;
+    rebuild.compiler = fake_cc_bin;
+    rebuild.kind = keepsync::ShaderCompilerKind::BgfxShaderc;
+    rebuild.preprocessor_cmd = {
+        py->string(), fake_pp.string(), "{input}", "{output}", "{stage}", "{shader}", "{dir}", "T1",
+    };
+
+    // 1. Cold build runs preprocessor and passes temp file to compiler.
+    auto r1 = keepsync::pruneAndRebuildShaders(model, adapter, rebuild);
+    ASSERT_TRUE(r1.has_value()) << r1.error().message;
+    EXPECT_EQ(r1->compiled, 1u);
+    EXPECT_EQ(r1->cache_hits, 0u);
+    EXPECT_EQ(r1->failed, 0u);
+    EXPECT_EQ(countPreprocTemps(), 0u);
+    const std::string out1 = readText(out_dir / "fs_demo.bin");
+    EXPECT_TRUE(contains(out1, ".preproc.sc|"));
+    EXPECT_TRUE(contains(out1, "fs:fs_demo:" + src_dir.string() + ":T1:RAW_SOURCE_V1"));
+    const std::string key1 = r1->entries.front().cache_key;
+
+    // 2. Warm rebuild with identical inputs hits BLAKE3 cache.
+    auto r2 = keepsync::pruneAndRebuildShaders(model, adapter, rebuild);
+    ASSERT_TRUE(r2.has_value()) << r2.error().message;
+    EXPECT_EQ(r2->compiled, 0u);
+    EXPECT_EQ(r2->cache_hits, 1u);
+    EXPECT_EQ(r2->failed, 0u);
+    EXPECT_EQ(countPreprocTemps(), 0u);
+    EXPECT_EQ(r2->entries.front().cache_key, key1);
+
+    // 3. Changing preprocessor command invalidates cache.
+    rebuild.preprocessor_cmd.back() = "T2";
+    auto r3 = keepsync::pruneAndRebuildShaders(model, adapter, rebuild);
+    ASSERT_TRUE(r3.has_value()) << r3.error().message;
+    EXPECT_EQ(r3->compiled, 1u);
+    EXPECT_EQ(r3->cache_hits, 0u);
+    EXPECT_EQ(r3->failed, 0u);
+    EXPECT_EQ(countPreprocTemps(), 0u);
+    EXPECT_NE(r3->entries.front().cache_key, key1);
+    EXPECT_TRUE(contains(readText(out_dir / "fs_demo.bin"), ":T2:RAW_SOURCE_V1"));
+    const std::string key3 = r3->entries.front().cache_key;
+
+    // 4. Changing source (and thus preprocessed output) invalidates cache.
+    ASSERT_TRUE(writeText(src_file, "RAW_SOURCE_V2"));
+    auto r4 = keepsync::pruneAndRebuildShaders(model, adapter, rebuild);
+    ASSERT_TRUE(r4.has_value()) << r4.error().message;
+    EXPECT_EQ(r4->compiled, 1u);
+    EXPECT_EQ(r4->cache_hits, 0u);
+    EXPECT_EQ(r4->failed, 0u);
+    EXPECT_EQ(countPreprocTemps(), 0u);
+    EXPECT_NE(r4->entries.front().cache_key, key3);
+    EXPECT_TRUE(contains(readText(out_dir / "fs_demo.bin"), ":T2:RAW_SOURCE_V2"));
+
+    // 5. Failing preprocessor reports Failed and removes temp file cleanly.
+    rebuild.preprocessor_cmd = {py->string(), "-c", "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text('partial'); sys.exit(3)", "{output}"};
+    auto r5 = keepsync::pruneAndRebuildShaders(model, adapter, rebuild);
+    ASSERT_TRUE(r5.has_value()) << r5.error().message;
+    EXPECT_EQ(r5->failed, 1u);
+    EXPECT_EQ(r5->compiled, 0u);
+    EXPECT_EQ(countPreprocTemps(), 0u);
+    EXPECT_TRUE(contains(r5->entries.front().message, "preprocessor exit 3"));
+  }
+
   TEST(CustomSchema, DecodesRemappedJniAndShaderRecordsFromToml) {
     constexpr std::string_view kToml = R"(
 [scan]

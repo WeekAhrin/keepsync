@@ -1,9 +1,17 @@
 #include "keepsync/adapters/gpu_shader_adapter.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <unordered_set>
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -80,6 +88,74 @@ namespace keepsync {
       }
       return Stage::Unknown;
     }
+
+    std::string_view stageShortName(Stage stage) noexcept {
+      switch (stage) {
+        case Stage::Vertex:
+          return "vs";
+        case Stage::Fragment:
+          return "fs";
+        case Stage::Compute:
+          return "cs";
+        case Stage::Unknown:
+          return "";
+      }
+      return "";
+    }
+
+    std::uint64_t currentProcessId() noexcept {
+#if defined(_WIN32)
+      return static_cast<std::uint64_t>(_getpid());
+#else
+      return static_cast<std::uint64_t>(getpid());
+#endif
+    }
+
+    std::string expandPreprocessorToken(std::string_view token,
+                                        const fs::path& input,
+                                        const fs::path& output,
+                                        std::string_view stage,
+                                        std::string_view shader_stem) {
+      std::string out;
+      out.reserve(token.size());
+      const std::string input_str = input.string();
+      const std::string output_str = output.string();
+      const std::string dir_str = input.parent_path().string();
+      std::size_t pos = 0;
+      while (pos < token.size()) {
+        const std::string_view rem = token.substr(pos);
+        if (rem.starts_with("{input}")) {
+          out += input_str;
+          pos += 7;
+        } else if (rem.starts_with("{output}")) {
+          out += output_str;
+          pos += 8;
+        } else if (rem.starts_with("{stage}")) {
+          out += stage;
+          pos += 7;
+        } else if (rem.starts_with("{shader}")) {
+          out += shader_stem;
+          pos += 8;
+        } else if (rem.starts_with("{dir}")) {
+          out += dir_str;
+          pos += 5;
+        } else {
+          out.push_back(token[pos]);
+          ++pos;
+        }
+      }
+      return out;
+    }
+
+    struct TempFileGuard {
+      fs::path path;
+      ~TempFileGuard() {
+        if (!path.empty()) {
+          std::error_code ec;
+          fs::remove(path, ec);
+        }
+      }
+    };
 
     std::string_view hostPlatform() {
 #if defined(_WIN32)
@@ -669,6 +745,12 @@ namespace keepsync {
       for (const std::string& a : rebuild.extra_args) {
         add(a);
       }
+      if (!rebuild.preprocessor_cmd.empty()) {
+        add("preproc");
+        for (const std::string& p : rebuild.preprocessor_cmd) {
+          add(p);
+        }
+      }
       material += "\x1f";
       std::set<fs::path> includes;
       std::vector<fs::path> search = rebuild.include_dirs;
@@ -789,7 +871,55 @@ namespace keepsync {
       if (!comp) {
         return std::unexpected(comp.error());
       }
-      entry.cache_key = computeCacheKey(entry.source, *comp, shader, adapter, rebuild, *text);
+
+      fs::path compile_input = entry.source;
+      std::string hash_source_text = *text;
+      TempFileGuard preproc_guard;
+      if (!rebuild.preprocessor_cmd.empty() && !rebuild.dry_run) {
+        static std::atomic<std::uint64_t> s_preproc_seq{0};
+        const std::uint64_t seq = s_preproc_seq.fetch_add(1, std::memory_order_relaxed);
+        const fs::path preproc_out =
+            rebuild.cache_dir / (shader.shader + "." + std::to_string(currentProcessId()) + "." +
+                                 std::to_string(seq) + ".preproc" +
+                                 entry.source.extension().string());
+        preproc_guard.path = preproc_out;
+        std::error_code rm_ec;
+        fs::remove(preproc_out, rm_ec);
+
+        const std::string_view stage = stageShortName(inferStage(entry.source, shader.shader));
+        std::vector<std::string> preproc_argv;
+        preproc_argv.reserve(rebuild.preprocessor_cmd.size());
+        for (const std::string& tok : rebuild.preprocessor_cmd) {
+          preproc_argv.push_back(
+              expandPreprocessorToken(tok, entry.source, preproc_out, stage, shader.shader));
+        }
+
+        auto pre_run = runProcess(preproc_argv);
+        if (!pre_run || pre_run->exit_code != 0 || !fs::is_regular_file(preproc_out, ec) ||
+            fs::file_size(preproc_out, ec) == 0) {
+          entry.status = ShaderBuildStatus::Failed;
+          entry.message =
+              pre_run ? ("preprocessor exit " + std::to_string(pre_run->exit_code) + ": " +
+                         pre_run->output)
+                      : ("preprocessor failed: " + pre_run.error().message);
+          ++report.failed;
+          report.entries.push_back(std::move(entry));
+          continue;
+        }
+        auto pre_text = readFileToString(preproc_out);
+        if (!pre_text) {
+          entry.status = ShaderBuildStatus::Failed;
+          entry.message = "cannot read preprocessor output: " + pre_text.error().message;
+          ++report.failed;
+          report.entries.push_back(std::move(entry));
+          continue;
+        }
+        compile_input = preproc_out;
+        hash_source_text = std::move(*pre_text);
+      }
+
+      entry.cache_key =
+          computeCacheKey(entry.source, *comp, shader, adapter, rebuild, hash_source_text);
       const fs::path cached = rebuild.cache_dir / (entry.cache_key + ".bin");
 
       if (rebuild.dry_run) {
@@ -806,7 +936,7 @@ namespace keepsync {
         tmp += ".tmp";
         fs::remove(tmp, ec);
         const std::vector<std::string> args =
-            buildShaderCompilerArgs(*comp, entry.source, tmp, shader, adapter, rebuild);
+            buildShaderCompilerArgs(*comp, compile_input, tmp, shader, adapter, rebuild);
         auto run = runProcess(args);
         if (!run || run->exit_code != 0 || !fs::is_regular_file(tmp, ec) ||
             fs::file_size(tmp, ec) == 0) {

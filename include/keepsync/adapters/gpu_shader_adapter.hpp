@@ -111,6 +111,10 @@ namespace keepsync {
     std::string platform;               // bgfx --platform (empty -> host)
     std::string profile = "spirv";      // bgfx -p / dxc -T / glslc --target-env
     std::vector<std::string> extra_args;
+    // Optional argv template executed into a temp file in `cache_dir` before hashing/compiling
+    // each shader. Placeholders: {input}, {output}, {stage} (vs/fs/cs), {shader} (stem),
+    // {dir} (source parent dir).
+    std::vector<std::string> preprocessor_cmd;
     bool prune_dead_outputs = false;  // delete outputs of shaders without live markers
     bool force = false;               // ignore cache hits
     bool dry_run = false;             // plan only; never invoke a compiler or touch outputs

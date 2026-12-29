@@ -439,7 +439,15 @@ namespace keepsync {
           !readOptionalStringArray(*shaders, "profiles", cfg.shaders.profiles, err, "shaders") ||
           !readOptionalString(*shaders, "shaderc", cfg.shaders.shaderc, err, "shaders") ||
           !readOptionalString(*shaders, "cache_dir", cfg.shaders.cache_dir, err, "shaders") ||
-          !readOptionalString(*shaders, "shader_dir", cfg.shaders.shader_dir, err, "shaders")) {
+          !readOptionalString(*shaders, "shader_dir", cfg.shaders.shader_dir, err, "shaders") ||
+          !readOptionalStringArray(*shaders, "include_dirs", cfg.shaders.include_dirs, err,
+                                   "shaders") ||
+          !readOptionalString(*shaders, "varying_def", cfg.shaders.varying_def, err, "shaders") ||
+          !readOptionalString(*shaders, "output_dir", cfg.shaders.output_dir, err, "shaders") ||
+          !readOptionalStringArray(*shaders, "extra_args", cfg.shaders.extra_args, err,
+                                   "shaders") ||
+          !readOptionalStringArray(*shaders, "preprocessor", cfg.shaders.preprocessor, err,
+                                   "shaders")) {
         return std::unexpected(std::move(err));
       }
       if (const auto* anode = shaders->get("aliases")) {
@@ -612,6 +620,11 @@ profiles = ["spirv15-12"]
 shaderc = ""
 cache_dir = ".keepsync-cache/shaders"
 shader_dir = ""
+# include_dirs = ["shaders/include"]
+# varying_def = "shaders/varying.def.sc"
+# output_dir = "build/shaders"
+# extra_args = []
+# preprocessor = ["my-preproc", "--stage", "{stage}", "-i", "{input}", "-o", "{output}"]
 
 [apple]
 exp_out = ""
@@ -667,6 +680,11 @@ profiles = []
 shaderc = ""
 cache_dir = ".keepsync-cache/shaders"
 shader_dir = ""
+# include_dirs = ["shaders/include"]
+# varying_def = "shaders/varying.def.sc"
+# output_dir = "build/shaders"
+# extra_args = []
+# preprocessor = ["my-preproc", "--stage", "{stage}", "-i", "{input}", "-o", "{output}"]
 
 [apple]
 exp_out = ""

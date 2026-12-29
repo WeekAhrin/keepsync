@@ -413,6 +413,10 @@ int main(int argc, char** argv) {
   std::string sync_define_prefix;
   bool sync_cmake_cache_force = false;
   bool sync_allow_empty_markers = false;
+  std::vector<std::string> sync_shader_include_dirs;
+  std::string sync_shader_varying_def;
+  std::string sync_shader_out_dir;
+  std::string sync_shader_compiler;
   cmd_sync->add_option("--config", sync_config_path, "Path to keepsync.toml")->required();
   cmd_sync->add_option("binaries", sync_bins, "Input binaries");
   cmd_sync->add_flag("--prune-shaders", sync_prune_shaders,
@@ -426,6 +430,14 @@ int main(int argc, char** argv) {
                      "Emit global CMake shader flags as CACHE BOOL ... FORCE");
   cmd_sync->add_flag("--allow-empty-markers", sync_allow_empty_markers,
                      "Treat zero shader markers as all features OFF");
+  cmd_sync->add_option("--shader-include-dir", sync_shader_include_dirs,
+                       "Extra shader include directory (repeatable)");
+  cmd_sync->add_option("--shader-varying-def", sync_shader_varying_def,
+                       "Override [shaders].varying_def path");
+  cmd_sync->add_option("--shader-out-dir", sync_shader_out_dir,
+                       "Override [shaders].output_dir path");
+  cmd_sync->add_option("--shader-compiler", sync_shader_compiler,
+                       "Override [shaders].shaderc compiler executable");
 
   // ---- verify ---------------------------------------------------------------
   auto* cmd_verify =
@@ -639,9 +651,33 @@ int main(int argc, char** argv) {
       keepsync::ShaderRebuildOptions r_opts;
       r_opts.source_dir = cfg->resolve(cfg->shaders.shader_dir);
       r_opts.cache_dir = cfg->resolve(cfg->shaders.cache_dir);
-      r_opts.output_dir = !cmake_out.empty() ? cmake_out.parent_path() : r_opts.cache_dir / "out";
-      if (!cfg->shaders.shaderc.empty()) {
+      if (!sync_shader_out_dir.empty()) {
+        r_opts.output_dir = fs::path(sync_shader_out_dir);
+      } else if (!cfg->shaders.output_dir.empty()) {
+        r_opts.output_dir = cfg->resolve(cfg->shaders.output_dir);
+      } else {
+        r_opts.output_dir = !cmake_out.empty() ? cmake_out.parent_path() : r_opts.cache_dir / "out";
+      }
+      for (const std::string& inc : cfg->shaders.include_dirs) {
+        r_opts.include_dirs.push_back(cfg->resolve(inc));
+      }
+      for (const std::string& inc : sync_shader_include_dirs) {
+        r_opts.include_dirs.emplace_back(inc);
+      }
+      if (!sync_shader_varying_def.empty()) {
+        r_opts.varying_def = fs::path(sync_shader_varying_def);
+      } else if (!cfg->shaders.varying_def.empty()) {
+        r_opts.varying_def = cfg->resolve(cfg->shaders.varying_def);
+      }
+      r_opts.extra_args = cfg->shaders.extra_args;
+      r_opts.preprocessor_cmd = cfg->shaders.preprocessor;
+      if (!sync_shader_compiler.empty()) {
+        r_opts.compiler = fs::path(sync_shader_compiler);
+      } else if (!cfg->shaders.shaderc.empty()) {
         r_opts.compiler = cfg->resolve(cfg->shaders.shaderc);
+      }
+      if (!r_opts.compiler.empty()) {
+        r_opts.kind = keepsync::parseShaderCompilerKind(r_opts.compiler.stem().string());
       }
       if (!cfg->shaders.profiles.empty()) {
         r_opts.profile = cfg->shaders.profiles.front();

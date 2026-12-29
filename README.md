@@ -13,7 +13,25 @@
 
 </div>
 
-**KeepSync** is a linker-GC-safe cross-binary keep-marker scanner and rule synthesizer written in C++23. It embeds tiny `KSYN1` records inside compiled functions without forced-retention attributes (`[[gnu::used]]`, `#[used]`, `/INCLUDE:`). After `--gc-sections`, `-dead_strip`, or `/OPT:REF`, KeepSync scans surviving binaries with runtime-dispatched Highway SIMD and generates minimal rules for R8/ProGuard, GPU shaders, Apple ld64, Emscripten/Wasm, and asset subsetters.
+**Cross-language dead-code stripping engine for C++, Rust, and Zig** — keeping **Kotlin/Java (Android R8/ProGuard)**, **GPU shaders**, **Apple ld64**, **WebAssembly**, and **asset bundles** in exact lockstep with native linker GC.
+
+## The problem -> How KeepSync solves it
+
+**The problem:** Native linkers (`--gc-sections`, `-dead_strip`, `/OPT:REF`, LTO) aggressively delete unused C++, Rust, and Zig functions—but the other side of your boundary cannot see what survived. Android R8/ProGuard either keeps dead JNI methods alive (bloating APK/DEX size) or strips live ones (crashing at runtime with `UnsatisfiedLinkError`). Ubershaders, Swift bridges, Wasm exports, and icon fonts suffer the exact same drift, forcing teams to maintain brittle hand-written keep rules.
+
+**How KeepSync solves it:** Tiny `KSYN1` keep-markers live *inside* compiled functions without forced-retention attributes (`[[gnu::used]]`, `#[used]`, `/INCLUDE:`). When the native linker drops a function, its marker disappears automatically. KeepSync scans the surviving binaries via `mmap` + runtime-dispatched Highway SIMD and emits minimal, deterministic rules—zero manual ProGuard files, zero stale shader variants, and bidirectional verification against `classes.dex`.
+
+```text
+C++ / Rust / Zig + LTO (--gc-sections / -dead_strip / /OPT:REF)
+                         │
+                         ▼  (only surviving KSYN1 markers remain)
+            keepsync sync --config keepsync.toml libapp.so
+       ┌────────────┬────────────┬────────────┬────────────┐
+       ▼            ▼            ▼            ▼            ▼
+  R8/ProGuard   GPU Shaders  Apple ld64   Wasm .rsp   Asset/Font
+  keepsync.pro  CMake/.h/    exports.exp  exports.rsp  manifest &
+  (+DEX verify) SPIR-V/bin                            codepoints
+```
 
 ## Quick start
 
@@ -39,9 +57,34 @@ ctest --test-dir build/windows-msvc-release --output-on-failure
 
 ```bash
 keepsync init --preset android --out keepsync.toml
-keepsync scan libapp.so
+keepsync sync --config keepsync.toml --prune-shaders --verify-dex classes.dex libapp.so
 keepsync report libapp.so --html report.html
 ```
+
+## Shader pipeline configuration (`[shaders]`)
+
+`keepsync sync --prune-shaders` compiles live shaders into a BLAKE3 content-addressed cache and prunes dead outputs across `shaderc`, `glslc`, `glslangValidator`, and `dxc`:
+
+```toml
+[shaders]
+shader_dir = "shaders"
+cache_dir = ".keepsync-cache/shaders"
+output_dir = "build/shaders"
+include_dirs = ["shaders/common"]
+varying_def = "shaders/varying.def.sc"
+extra_args = []
+preprocessor = ["my-pp", "--stage", "{stage}", "-i", "{input}", "-o", "{output}"]
+```
+
+| Field | Description |
+| --- | --- |
+| `include_dirs` | Extra `#include` search directories forwarded to the compiler (and hashed for cache invalidation). CLI: `--shader-include-dir` (repeatable). |
+| `varying_def` | Varying definition file path (e.g. `varying.def.sc` for bgfx `shaderc`). CLI: `--shader-varying-def`. |
+| `output_dir` | Destination directory for compiled shader binaries. CLI: `--shader-out-dir`. |
+| `extra_args` | Extra verbatim flags appended to the shader compiler command line. |
+| `preprocessor` | Optional argv template executed into a temp file in `cache_dir` before hashing/compiling. Placeholders: `{input}`, `{output}`, `{stage}` (`vs`/`fs`/`cs`), `{shader}` (stem), `{dir}` (source parent directory). Both command and output are folded into the BLAKE3 cache key; temp files are removed cleanly afterwards. |
+
+Override the shader compiler executable with `--shader-compiler <path>`.
 
 ## Modules
 
@@ -56,7 +99,7 @@ keepsync report libapp.so --html report.html
 | --- | --- |
 | `scan` | Discover surviving markers via `mmap` + Highway SIMD |
 | `emit` | Emit R8, CMake/header/spec shader rules, Apple `.exp`, Wasm `.rsp`, and asset manifests |
-| `sync` | Run full pipeline from `keepsync.toml` (optional `--prune-shaders`, `--verify-dex`) |
+| `sync` | Run full pipeline from `keepsync.toml` (optional `--prune-shaders`, `--verify-dex`, `--shader-*` overrides) |
 | `verify` | Bidirectionally verify JNI and shader markers against `classes.dex` and `mapping.txt` |
 | `explain` | Trace which symbol or relocation keeps a marker alive |
 | `diff` | Compare sections, symbols, markers, and DEX deltas between two builds |

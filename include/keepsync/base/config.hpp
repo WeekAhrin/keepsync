@@ -55,6 +55,13 @@ namespace keepsync {
     std::string shaderc;
     std::string cache_dir;
     std::string shader_dir;
+    std::vector<std::string> include_dirs;
+    std::string varying_def;
+    std::string output_dir;
+    std::vector<std::string> extra_args;
+    // Optional argv template run before hashing/compiling each shader.
+    // Placeholders: {input}, {output}, {stage} (vs/fs/cs), {shader} (stem), {dir} (source dir).
+    std::vector<std::string> preprocessor;
     // Short shader alias -> canonical shader stem.
     std::map<std::string, std::string> aliases;
     // Per-shader feature alias map: shader stem -> { raw -> canonical }.
